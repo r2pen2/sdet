@@ -4,7 +4,11 @@ Orchestration only for integration tests on the glados stack. Read README.md fir
 
 ## Rules
 
-- **No test helpers, no app knowledge.** Tests and their helpers (Stripe, Firestore, Playwright, targets) live in the
+- **Integration tests are service-level only (Joe, 4 Dec 2026).** They check how deployed services talk to each
+  other: HTTP APIs, what one service writes and another reads, guards, documented errors. They never simulate a
+  user: no browser or Playwright, no test accounts on third parties (e.g. Stripe connected accounts), no test
+  payments, and no secrets read off the host. Callers' suites must follow this; sdet's README says so too.
+- **No test helpers, no app knowledge.** Tests and their helpers (targets, service clients) live in the
   repo they test, e.g. WL-Universe `tests/integration/`. sdet only runs a caller's command and reports.
 - **The contract is binding within v1:** the inputs of `.github/workflows/integration.yml`, the `SDET_*` env names
   (`SDET_TARGET`, `SDET_PR`, `SDET_URLS`, `SDET_RUN_ID`, `SDET_RESULTS`), the JUnit handoff and the PR-comment

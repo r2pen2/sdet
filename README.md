@@ -14,6 +14,11 @@ What's here:
 
 Spec: [docs/specs/WL-33-integration-tests](docs/specs/WL-33-integration-tests/design.md).
 
+
+**What belongs in an integration test:** service-level interactions between deployed services (HTTP APIs, data one
+service writes and another reads, guards, documented errors). Never a simulated user: no browser flows, no test
+accounts on third parties, no test payments, no secrets read off the host.
+
 ## Calling it
 
 ```yaml
