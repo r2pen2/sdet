@@ -1,0 +1,166 @@
+# Runs a calling repo's integration tests against a deployed target and reports the result.
+# The contract (inputs, SDET_* env, the JUnit handoff) is in README.md. Keep it stable within v1.
+name: integration
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        description: "What the run tests: pr (a PR's QA preview) or prod"
+        type: string
+        required: true
+      pr:
+        description: "The PR number (target pr)"
+        type: string
+        default: ""
+      urls:
+        description: 'Deployed URLs, JSON: [{"app","url",...}] or {"app": "url"}'
+        type: string
+        default: "{}"
+      command:
+        description: "The command that runs the tests and writes JUnit XML to $SDET_RESULTS; run from the repo root"
+        type: string
+        default: "npm run integration"
+      runs-on:
+        description: 'Runner labels as a JSON array, e.g. ["self-hosted","glados"]'
+        type: string
+        default: '["ubuntu-latest"]'
+      node-version:
+        description: "Node.js version"
+        type: string
+        default: "24"
+      plane-project:
+        description: "Plane project identifier for failure tickets on scheduled prod runs"
+        type: string
+        default: "WL"
+      expect-failure:
+        description: "sdet's self-test only: pass the job when the tests fail, and fail it when they pass"
+        type: boolean
+        default: false
+    secrets:
+      PLANE_API_KEY:
+        description: "Plane API key for failure tickets on scheduled prod runs; without it, no ticket"
+        required: false
+    outputs:
+      result:
+        description: "passed or failed"
+        value: ${{ jobs.integration.outputs.result }}
+
+jobs:
+  integration:
+    name: integration (${{ inputs.target }})
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 20
+    # A called workflow can only narrow what the caller grants: callers must grant both.
+    permissions:
+      contents: read
+      pull-requests: write
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+    env:
+      SDET_TARGET: ${{ inputs.target }}
+      SDET_PR: ${{ inputs.target == 'pr' && inputs.pr || '' }}
+      SDET_RUN_ID: sdet-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Check inputs
+        env:
+          PR: ${{ inputs.pr }}
+          SDET_REPO: ${{ job.workflow_repository }}
+          SDET_REF: ${{ job.workflow_sha }}
+        run: |
+          echo "sdet: $SDET_REPO@$SDET_REF"
+          [[ -n "$SDET_REPO" && -n "$SDET_REF" ]] || { echo "::error::job.workflow_repository/job.workflow_sha are empty"; exit 1; }
+          case "$SDET_TARGET" in
+            pr) [[ "$PR" =~ ^[0-9]+$ ]] || { echo "::error::target pr needs a PR number, got '$PR'"; exit 1; } ;;
+            prod) ;;
+            *) echo "::error::target must be pr or prod, got '$SDET_TARGET'"; exit 1 ;;
+          esac
+
+      - name: Check out the code under test
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      # The report script comes from sdet itself, at the commit the caller pinned (e.g. @v1).
+      - name: Check out sdet
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sdet
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Prepare SDET_* env
+        env:
+          URLS_INPUT: ${{ inputs.urls }}
+        run: |
+          set -euo pipefail
+          urls="$(node .sdet/scripts/urls.mjs)"
+          results="$RUNNER_TEMP/sdet-results/junit.xml"
+          rm -rf "$RUNNER_TEMP/sdet-results"
+          mkdir -p "$RUNNER_TEMP/sdet-results"
+          { echo "SDET_URLS=$urls"; echo "SDET_RESULTS=$results"; } >> "$GITHUB_ENV"
+          echo "target=$SDET_TARGET pr=${SDET_PR:-none} run=$SDET_RUN_ID urls=$urls"
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          if [[ -f package-lock.json ]]; then
+            npm ci
+          elif [[ -f package.json ]]; then
+            npm install --no-audit --no-fund
+          fi
+          if [[ -f package.json ]] && node -e '
+            const p = require("./package.json");
+            const deps = { ...p.dependencies, ...p.devDependencies, ...p.optionalDependencies };
+            process.exit(Object.keys(deps).some((d) => d === "playwright" || d === "@playwright/test") ? 0 : 1);
+          '; then
+            if [[ "$RUNNER_ENVIRONMENT" == "github-hosted" ]]; then
+              npx playwright install --with-deps
+            else
+              npx playwright install
+            fi
+          fi
+
+      - name: Run tests
+        id: run
+        timeout-minutes: 10
+        # The Result step decides the job's outcome from steps.run.outcome and the report.
+        continue-on-error: true
+        env:
+          COMMAND: ${{ inputs.command }}
+        run: bash -eo pipefail -c "$COMMAND"
+
+      - name: Report
+        id: report
+        if: always()
+        env:
+          COMMAND_OUTCOME: ${{ steps.run.outcome }}
+          SDET_SHA: ${{ github.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PLANE_API_KEY: ${{ secrets.PLANE_API_KEY }}
+          PLANE_URL: ${{ vars.PLANE_URL }}
+          PLANE_WORKSPACE_SLUG: ${{ vars.PLANE_WORKSPACE_SLUG }}
+          PLANE_PROJECT: ${{ inputs.plane-project }}
+        run: node .sdet/scripts/report.mjs
+
+      - name: Result
+        id: result
+        if: always()
+        env:
+          COMMAND_OUTCOME: ${{ steps.run.outcome }}
+          REPORT_FAILED: ${{ steps.report.outputs.failed }}
+          EXPECT_FAILURE: ${{ inputs.expect-failure }}
+        run: |
+          if [[ "$COMMAND_OUTCOME" == "success" && "$REPORT_FAILED" == "false" ]]; then result=passed; else result=failed; fi
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+          echo "command: ${COMMAND_OUTCOME:-not run}, tests failed: ${REPORT_FAILED:-unknown}, result: $result"
+          if [[ "$EXPECT_FAILURE" == "true" ]]; then
+            [[ "$result" == "failed" ]] || { echo "::error::expected the tests to fail, but they passed"; exit 1; }
+          else
+            [[ "$result" == "passed" ]] || { echo "::error::integration tests failed"; exit 1; }
+          fi
