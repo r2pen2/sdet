@@ -2,83 +2,99 @@
 
 See [requirements.md](requirements.md).
 
+**Principle (Joe, 4 Dec 2026):** lifecycle tests live in the repo they test. sdet holds **orchestration only**: when
+and where tests run, against what, and how results are reported. It holds no test helpers and no knowledge of any
+app.
+
 ## Where things live
 
 ```
-r2pen2/sdet (new, public, topic glados)        r2pen2/WL-Universe (and later other repos)
-├─ .github/workflows/lifecycle.yml  ◄─ calls ── .github/workflows/qa-preview.yml   (job "lifecycle", after deploy)
-├─ src/runner.mjs     run suites, summary       .github/workflows/lifecycle-nightly.yml (schedule, target prod)
-├─ src/target.mjs     pr vs prod URLs, prefix   tests/lifecycle/wl-events.spec.mjs  (the suite)
-├─ src/report.mjs     summary, PR comment,
-│                     Plane ticket, metrics
-├─ src/helpers/stripe.mjs   test keys only
-├─ src/helpers/firestore.mjs (self-hosted only)
-├─ src/helpers/browser.mjs  Playwright
-└─ src/helpers/cleanup.mjs  undo stack
+r2pen2/sdet: orchestration only                    r2pen2/WL-Universe: the tests
+├─ .github/workflows/lifecycle.yml  ◄── calls ───  .github/workflows/qa-preview.yml   job "lifecycle", after deploy
+│    run the caller's test command                 .github/workflows/lifecycle-nightly.yml   schedule, target prod
+│    against a target, then report                 tests/lifecycle/
+└─ scripts/report.mjs                                ├─ lib/target.mjs     reads SDET_* env, prefix, run id, cleanup
+     job summary, sticky PR comment,                 ├─ lib/stripe.mjs     test keys only, test connected account,
+     Plane ticket on scheduled failure               │                     expire session, replay event
+                                                     ├─ lib/firestore.mjs  prefixed reads/writes (glados runner)
+                                                     ├─ lib/browser.mjs    Playwright
+                                                     └─ wl-events.lifecycle.test.mjs   the 10-step suite
 ```
 
-Suites import the helpers as a package pinned to a tag: `"@r2pen2/sdet": "github:r2pen2/sdet#v1"`. This works the
-same way app repos already call devops' reusable workflows by tag.
+## The contract between sdet and a calling repo
 
-## Runner
+Two agents build the two sides in parallel, so both must hold to exactly this.
 
-The Node built-in test runner (`node --test`), with Playwright for the browser steps. A suite file exports
-`meta = { app, prodSafe, needs: ["stripe", "firestore", "browser"] }` and ordered `test()` steps. The runner:
+**Calling** (from WL-Universe):
 
-1. Reads the target: `SDET_TARGET`, `SDET_PR`, and `SDET_URLS` (JSON from devops' deploy output, e.g.
-   `{"room01890":"https://pr-135-room01890.joed.dev","wl-events":"https://pr-135-wl-events.joed.dev"}`).
-2. Gives the suite a context: URLs, a run id (`sdet-<run>-<attempt>`), the collection prefix, and a `cleanup.defer(fn)`
-   stack that always runs.
-3. Writes the summary, the sticky PR comment, and on scheduled failures, Plane and metrics.
+```yaml
+lifecycle:
+  needs: [detect, deploy]
+  uses: r2pen2/sdet/.github/workflows/lifecycle.yml@v1
+  with:
+    target: pr                  # pr | prod
+    pr: ${{ github.event.pull_request.number }}
+    urls: ${{ needs.deploy.outputs.deployed }}   # JSON: [{app,url},...] as devops emits it, or {app:url}
+    command: npm run lifecycle  # run from the repo root
+    runs-on: '["self-hosted","glados"]'          # JSON array; default '["ubuntu-latest"]'
+    node-version: "24"
+  secrets: inherit
+```
 
-## Reusable workflow `lifecycle.yml`
+**What the workflow does:**
+1. Checks out the caller's repo at the commit under test.
+2. Sets up Node, runs `npm ci`, and installs Playwright browsers if the caller's `package.json` depends on
+   `playwright`.
+3. Runs `command` with this env:
+   - `SDET_TARGET`, `SDET_PR`
+   - `SDET_URLS`, normalised to `{app: url}`
+   - `SDET_RUN_ID`: `sdet-<github.run_id>-<run_attempt>`
+   - `SDET_RESULTS`: the path where the command must write a JUnit XML file
+4. Reports from that XML even if the command failed: a job summary; on `pr`, a sticky PR comment (marker
+   `<!-- sdet-lifecycle -->`); on scheduled `prod` failures, a Plane ticket opened or updated (label `sdet`, one per
+   repo+suite) using the caller's `PLANE_API_KEY` secret.
+5. Fails the job if the command failed or any test failed.
 
-Inputs: `target`, `pr`, `urls`, `suites` (glob), `runs-on` (default `ubuntu-latest`, or `self-hosted,glados`).
-It's called with `secrets: inherit`, so a repo's own secrets (e.g. `WL_EVENTS_STRIPE_SECRET_KEY`) reach its suite.
+**The caller's command** writes JUnit to `$SDET_RESULTS`. WL-Universe's `lifecycle` script:
+`node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit
+--test-reporter-destination=$SDET_RESULTS tests/lifecycle/`.
 
-## How the hard parts are done
+Pinning: sdet tags `v1`. Changes that keep this contract move the `v1` tag; a change that breaks it becomes `v2`.
 
-- **Paying:** one happy path (R5.3) goes through the hosted Stripe Checkout page in Playwright with card 4242, the
-  only way to test what a buyer sees. Stripe warns this can be brittle, so it gets retries and a long timeout, and
-  only one test uses the page. Everything else runs through the API: holds, sold-out, and expiry, using Stripe's
-  "expire session" call, which fires the real `checkout.session.expired` webhook.
-- **The duplicate webhook (R5.8):** fetch the real `checkout.session.completed` event from Stripe (Events API), sign
-  it with the webhook secret, and post it to wl-events again.
-- **Test connected account:** `ensureTestConnectedAccount()` finds or creates one account per environment, tagged
-  `metadata.sdet=true`. It's created through the API with test data so charges are enabled immediately, with no
-  hosted onboarding. That needs the platform to collect the details (`requirement_collection: application`) for
-  this **test-only** account; Heidi's real account stays Standard. Checkout behaves the same for both, since it's a
-  direct charge either way.
-- **Seeing private data (R5.4, R5.5):** the suite runs on the **self-hosted glados runner**, which already deploys
-  the QA previews and has the wladminportal service account there. The Firestore helper reads the PR-prefixed
-  collections only and refuses unprefixed ones on `pr`. No test-only endpoints are added to wl-events.
-- **Test events:** created straight in the PR's prefixed `events-R01` collection, deleted on cleanup.
+## WL-Universe side
 
-## Fix needed in WL-Universe: QA env from GitHub, not by hand
+- **`lib/target.mjs`:** `target()` returns `{ kind, pr, urls, runId, prefix }`. `prefix` is `qa-pr-<n>-` on `pr` and
+  `""` on `prod`. It also provides a cleanup stack, `defer(fn)`, that always runs in `after()`.
+- **`lib/stripe.mjs`:** refuses non-test keys.
+  - `ensureTestConnectedAccount()`: one account per environment, tagged `metadata.sdet=true`. It's created through
+    the API with test data, so charges are enabled immediately and nobody has to onboard it. Because the platform
+    supplies the details, this **test-only** account uses `requirement_collection: application`; Heidi's real
+    account stays Standard. Checkout is a direct charge either way.
+  - `expireSession()`, which fires the real `checkout.session.expired` webhook.
+  - `replayEvent(eventId, whsec, url)`: fetches the real event and re-signs it.
+- **`lib/firestore.mjs`:** runs on the glados runner with the wladminportal service account. On `pr` it refuses any
+  collection without the prefix.
+- **`lib/browser.mjs`:** Playwright. Exactly one test pays through the hosted Stripe Checkout page (card 4242), with
+  retries. Stripe warns that automating that page can be brittle; if it blocks the automation, that step falls back
+  to confirming payment through the API and says so in the results.
+- **Test events** are written straight into the PR's prefixed `events-R01` and removed during cleanup.
 
-The QA preview reads `/opt/services/data/app-env/qa/wl-events.env`, which today would have to be written by hand.
-Following the "app config in GitHub secrets" rule, `scripts/qa/deploy-pr.mjs` (or the qa-preview workflow) will write
-the wl-events QA env from `WL_EVENTS_STRIPE_SECRET_KEY` and a QA webhook secret
-(`WL_EVENTS_QA_STRIPE_WEBHOOK_SECRET`). A second Stripe Connect webhook endpoint is registered for the QA wildcard
-host. The accounts map is filled with the sdet test connected account.
+### QA env from GitHub, not by hand
 
-QA preview hostnames are per PR (`pr-135-wl-events.joed.dev`), but a Stripe webhook has a fixed URL. Plan: one fixed
-QA endpoint, `qa-wl-events.joed.dev/v1/webhooks/stripe`, routed by Traefik to whichever preview owns the session.
-wl-events puts `metadata.pr` on each session, and the receiving preview forwards events that belong to another PR.
-**Simpler alternative:** register a webhook endpoint per PR when the preview deploys, and delete it on cleanup.
-Recommended, because the API makes both calls easy.
+The QA preview reads `/opt/services/data/app-env/qa/wl-events.env`. The QA deploy writes it from GitHub secrets: the
+`WL_EVENTS_STRIPE_SECRET_KEY` test key, plus a webhook secret for a **per-PR Stripe Connect webhook endpoint** that
+the deploy creates (URL `https://pr-<n>-wl-events.joed.dev/v1/webhooks/stripe`) and the PR cleanup deletes. The
+accounts map points room01890 at the sdet test connected account.
 
 ## Schedules (WL-37)
 
-`lifecycle-nightly.yml` in each repo calls the same workflow with `target: prod` and only the `prodSafe` suites. The
-wl-events suite is `prodSafe` only while prod runs on test keys. After WL-31 it skips its payment steps on prod and
-checks availability and `/health` only. Failures open or update a Plane ticket (label `sdet`, one per suite), and
-the result goes into a Prometheus/Loki line that Grafana can graph.
+WL-Universe gets `lifecycle-nightly.yml`, which calls the same workflow with `target: prod`. Suites decide what's
+safe to do on prod. The wl-events suite runs its payment steps only while prod uses a test key; after WL-31 it
+checks `/health` and availability only. sdet's report step opens or updates the Plane ticket on failure.
 
 ## Risks
 
-- **Brittle hosted Checkout automation:** contained to one test, with retries. If Stripe blocks it, fall back to
-  confirming the PaymentIntent through the API for that step and say so in the summary.
-- **Self-hosted runner load:** suites are serial per PR and time out at 10 minutes.
-- **The test account's settings differ from Heidi's** (who collects the details): documented. WL-31 includes one
-  manual real onboarding.
+- **Brittle hosted Checkout automation:** contained to one test, with retries and the API fallback.
+- **Self-hosted runner load:** suites run one at a time per PR, with a 10-minute timeout.
+- **The test account is set up differently from Heidi's** (who supplies the details): documented. WL-31 includes
+  one real onboarding done by hand.

@@ -1,31 +1,35 @@
 # WL-33: Lifecycle tests: tasks
 
-Don't start until Joe approves. The ids in brackets are requirements.
+Approved by Joe on 4 Dec 2026, with the change that tests and helpers live in WL-Universe and sdet is orchestration
+only. The ids in brackets are requirements. The contract between the two repos is in design.md; both sides must
+match it exactly.
 
-## r2pen2/sdet (WL-34, WL-35)
+## r2pen2/sdet: orchestration (WL-34)
 
-- [ ] **1.** Set up the repo: `package.json` (`@r2pen2/sdet`), README (what a suite is and how to call the
-  workflow), a CLAUDE.md, node 24, Playwright. Tag `v1`. [R1.1]
-- [ ] **2.** Runner and target: run id, URL map, collection prefix, cleanup stack that always runs, and a refusal to
-  write unprefixed data on `pr`. Unit tests. [R1.1, R2.1, R3.1, R3.2]
-- [ ] **3.** Reports: job summary and the sticky PR comment. [R4.1, R4.2, R4.4]
-- [ ] **4.** Reusable workflow `lifecycle.yml` with `target`, `pr`, `urls`, `suites` and `runs-on`, plus a sample
-  suite that checks `/health` and runs in this repo's own CI. [R1.1, R1.4]
-- [ ] **5.** Stripe helpers: a test-key guard, `ensureTestConnectedAccount()`, `expireSession()`,
-  `replayEvent(eventId, whsec, url)`, and a cleanup that refunds and deletes. [R2.2, R5.7, R5.8]
-- [ ] **6.** Firestore helper (prefixed reads and writes, self-hosted only) and a Playwright browser helper.
-  [R1.4, R3.1]
+- [ ] **1.** README (what sdet does, how to call it, the contract), CLAUDE.md, and a `package.json` for the report
+  script only. [R1.1]
+- [ ] **2.** `.github/workflows/lifecycle.yml` (`workflow_call`) as in the contract:
+  - checkout, node, `npm ci`, Playwright if the caller uses it
+  - run `command` with the `SDET_*` env
+  - always report; fail the job on failures
+  [R1.1, R1.2, R1.4]
+- [ ] **3.** `scripts/report.mjs`: JUnit → job summary; the sticky PR comment; on scheduled prod failures, a Plane
+  ticket opened or updated (label `sdet`). Unit tests with sample JUnit files. [R4.1–R4.4]
+- [ ] **4.** Self-test: a workflow in sdet that calls `lifecycle.yml` on itself with a tiny passing suite and a
+  failing one, to check reporting and exit codes. Tag `v1`. [R1.1]
 
-## WL-Universe (WL-36, on PR #135's branch)
+## r2pen2/WL-Universe: the tests (WL-35, WL-36, on PR #135's branch)
 
-- [ ] **7.** QA env from GitHub: write the wl-events QA env from secrets in the QA deploy, plus a per-PR Stripe
-  webhook endpoint created on deploy and deleted on cleanup. No hand edits on the host.
-- [ ] **8.** Suite `tests/lifecycle/wl-events.spec.mjs` covering R5.1–R5.8.
-- [ ] **9.** Add the `lifecycle` job to `qa-preview.yml`, after deploy, on the self-hosted runner, for PRs that
-  change wl-events or room01890, and make it a required check. [R1.2, R5.9]
-- [ ] **10.** Run it green on PR #135, then merge #135.
+- [ ] **5.** `tests/lifecycle/lib/`: `target.mjs`, `stripe.mjs`, `firestore.mjs` and `browser.mjs`, as in the design,
+  with unit tests for the guards (test keys only, prefix required on `pr`). [R2.1–R2.3, R3.1, R3.2]
+- [ ] **6.** QA env from GitHub: the QA deploy writes the wl-events QA env from secrets, creating a per-PR Stripe
+  webhook endpoint on deploy and deleting it on cleanup. No hand edits on the host.
+- [ ] **7.** `tests/lifecycle/wl-events.lifecycle.test.mjs` covering R5.1–R5.8, and an `npm run lifecycle` script.
+- [ ] **8.** A `lifecycle` job in `qa-preview.yml` calling `r2pen2/sdet/.github/workflows/lifecycle.yml@v1` on the
+  glados runner, for PRs that change wl-events or room01890. [R1.2, R5.9]
+- [ ] **9.** Green on PR #135, then merge #135.
 
 ## Schedules (WL-37)
 
-- [ ] **11.** `lifecycle-nightly.yml` in WL-Universe (prod, prodSafe suites), plus Plane-ticket and metrics reporting
-  in sdet. [R1.3, R2.3, R4.3]
+- [ ] **10.** `lifecycle-nightly.yml` in WL-Universe (target prod), and check that sdet's failure ticketing works.
+  [R1.3, R2.3, R4.3]
