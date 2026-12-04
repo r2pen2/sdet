@@ -1,7 +1,7 @@
-# WL-33: Lifecycle tests for the glados stack: requirements
+# WL-33: Integration tests for the glados stack: requirements
 
 Plane: [WL-33](https://plane.joed.dev/main/browse/WL-33/), with WL-34 (sdet orchestration), WL-35 (WL-Universe
-lifecycle helpers), WL-36 (the wl-events suite that gates PR #135) and WL-37 (schedules and reporting).
+integration helpers), WL-36 (the wl-events suite that gates PR #135) and WL-37 (schedules and reporting).
 
 ## Goal
 
@@ -11,8 +11,8 @@ merge, and on a schedule. Any repo on the glados stack can use them, not just WL
 
 ## Terms
 
-- **Suite:** a set of lifecycle tests owned by the app repo it tests, e.g. WL-Universe
-  `tests/lifecycle/wl-events.lifecycle.test.mjs`. Suites and their helpers live in that repo.
+- **Suite:** a set of integration tests owned by the app repo it tests, e.g. WL-Universe
+  `tests/integration/wl-events.integration.test.mjs`. Suites and their helpers live in that repo.
 - **Target:** what a run tests: `pr` (a PR's QA preview: prefixed data, test-mode keys) or `prod`.
 - **sdet:** the r2pen2/sdet repo: **orchestration only**. It decides when and where suites run, against what, and how
   results are reported. It holds no test helpers.

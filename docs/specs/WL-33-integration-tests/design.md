@@ -1,8 +1,8 @@
-# WL-33: Lifecycle tests: design
+# WL-33: Integration tests: design
 
 See [requirements.md](requirements.md).
 
-**Principle (Joe, 4 Dec 2026):** lifecycle tests live in the repo they test. sdet holds **orchestration only**: when
+**Principle (Joe, 4 Dec 2026):** integration tests live in the repo they test. sdet holds **orchestration only**: when
 and where tests run, against what, and how results are reported. It holds no test helpers and no knowledge of any
 app.
 
@@ -10,15 +10,15 @@ app.
 
 ```
 r2pen2/sdet: orchestration only                    r2pen2/WL-Universe: the tests
-├─ .github/workflows/lifecycle.yml  ◄── calls ───  .github/workflows/qa-preview.yml   job "lifecycle", after deploy
-│    run the caller's test command                 .github/workflows/lifecycle-nightly.yml   schedule, target prod
-│    against a target, then report                 tests/lifecycle/
+├─ .github/workflows/integration.yml  ◄── calls ───  .github/workflows/qa-preview.yml   job "integration", after deploy
+│    run the caller's test command                 .github/workflows/integration-nightly.yml   schedule, target prod
+│    against a target, then report                 tests/integration/
 └─ scripts/report.mjs                                ├─ lib/target.mjs     reads SDET_* env, prefix, run id, cleanup
      job summary, sticky PR comment,                 ├─ lib/stripe.mjs     test keys only, test connected account,
      Plane ticket on scheduled failure               │                     expire session, replay event
                                                      ├─ lib/firestore.mjs  prefixed reads/writes (glados runner)
                                                      ├─ lib/browser.mjs    Playwright
-                                                     └─ wl-events.lifecycle.test.mjs   the 10-step suite
+                                                     └─ wl-events.integration.test.mjs   the 10-step suite
 ```
 
 ## The contract between sdet and a calling repo
@@ -28,14 +28,14 @@ Two agents build the two sides in parallel, so both must hold to exactly this.
 **Calling** (from WL-Universe):
 
 ```yaml
-lifecycle:
+integration:
   needs: [detect, deploy]
-  uses: r2pen2/sdet/.github/workflows/lifecycle.yml@v1
+  uses: r2pen2/sdet/.github/workflows/integration.yml@v1
   with:
     target: pr                  # pr | prod
     pr: ${{ github.event.pull_request.number }}
     urls: ${{ needs.deploy.outputs.deployed }}   # JSON: [{app,url},...] as devops emits it, or {app:url}
-    command: npm run lifecycle  # run from the repo root
+    command: npm run integration  # run from the repo root
     runs-on: '["self-hosted","glados"]'          # JSON array; default '["ubuntu-latest"]'
     node-version: "24"
   secrets: inherit
@@ -51,13 +51,13 @@ lifecycle:
    - `SDET_RUN_ID`: `sdet-<github.run_id>-<run_attempt>`
    - `SDET_RESULTS`: the path where the command must write a JUnit XML file
 4. Reports from that XML even if the command failed: a job summary; on `pr`, a sticky PR comment (marker
-   `<!-- sdet-lifecycle -->`); on scheduled `prod` failures, a Plane ticket opened or updated (label `sdet`, one per
+   `<!-- sdet-integration -->`); on scheduled `prod` failures, a Plane ticket opened or updated (label `sdet`, one per
    repo+suite) using the caller's `PLANE_API_KEY` secret.
 5. Fails the job if the command failed or any test failed.
 
-**The caller's command** writes JUnit to `$SDET_RESULTS`. WL-Universe's `lifecycle` script:
+**The caller's command** writes JUnit to `$SDET_RESULTS`. WL-Universe's `integration` script:
 `node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit
---test-reporter-destination=$SDET_RESULTS tests/lifecycle/`.
+--test-reporter-destination=$SDET_RESULTS tests/integration/`.
 
 Pinning: sdet tags `v1`. Changes that keep this contract move the `v1` tag; a change that breaks it becomes `v2`.
 
@@ -88,7 +88,7 @@ accounts map points room01890 at the sdet test connected account.
 
 ## Schedules (WL-37)
 
-WL-Universe gets `lifecycle-nightly.yml`, which calls the same workflow with `target: prod`. Suites decide what's
+WL-Universe gets `integration-nightly.yml`, which calls the same workflow with `target: prod`. Suites decide what's
 safe to do on prod. The wl-events suite runs its payment steps only while prod uses a test key; after WL-31 it
 checks `/health` and availability only. sdet's report step opens or updates the Plane ticket on failure.
 
