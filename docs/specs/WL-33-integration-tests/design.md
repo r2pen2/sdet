@@ -10,7 +10,7 @@ app.
 
 ```
 r2pen2/sdet: orchestration only                    r2pen2/WL-Universe: the tests
-├─ .github/workflows/integration.yml  ◄── calls ───  .github/workflows/qa-preview.yml   job "integration", after deploy
+├─ .github/workflows/integration.yml ◄── calls ─── .github/workflows/qa-preview.yml   job "integration", after deploy
 │    run the caller's test command                 .github/workflows/integration-nightly.yml   schedule, target prod
 │    against a target, then report                 tests/integration/
 └─ scripts/report.mjs                                ├─ lib/target.mjs     reads SDET_* env, prefix, run id, cleanup
@@ -57,7 +57,15 @@ integration:
 
 **The caller's command** writes JUnit to `$SDET_RESULTS`. WL-Universe's `integration` script:
 `node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit
---test-reporter-destination=$SDET_RESULTS tests/integration/`.
+--test-reporter-destination=$SDET_RESULTS 'tests/integration/*.test.mjs'`. (Quote the glob: Node 24 rejects a bare
+directory argument.)
+
+**Additions made while building sdet (additive, nothing above changed):**
+- The caller must grant `permissions: contents: read, pull-requests: write`; GitHub refuses to start a called job
+  that asks for more than its caller grants.
+- Optional inputs `plane-project` (default `WL`) and `expect-failure` (sdet's self-test only), and an output
+  `result` (`passed` | `failed`). Optional variables `PLANE_URL` and `PLANE_WORKSPACE_SLUG`.
+- WL-Universe's QA deploy job exposes its JSON as `outputs.deployments`, not `outputs.deployed`; either shape works.
 
 Pinning: sdet tags `v1`. Changes that keep this contract move the `v1` tag; a change that breaks it becomes `v2`.
 
