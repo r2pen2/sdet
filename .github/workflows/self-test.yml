@@ -1,0 +1,62 @@
+# Calls integration.yml on sdet itself: a passing suite must pass, a failing suite must fail.
+name: self-test
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: self-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm test
+
+  # target pr with the array form of urls: checks SDET_* env, the job summary and the sticky PR comment.
+  passing:
+    uses: ./.github/workflows/integration.yml
+    with:
+      target: ${{ github.event_name == 'pull_request' && 'pr' || 'prod' }}
+      pr: ${{ github.event.pull_request.number }}
+      urls: '[{"app":"sdet","url":"https://example.com","liveness":"https://example.com/liveness"}]'
+      command: SELFTEST_EXPECT_URLS='{"sdet":"https://example.com"}' npm run selftest:pass
+    secrets: inherit
+
+  # target prod with the object form of urls: a failing test must fail the run (expect-failure inverts the job).
+  failing:
+    uses: ./.github/workflows/integration.yml
+    with:
+      target: prod
+      urls: '{"a":"https://a.example"}'
+      command: npm run selftest:fail
+      expect-failure: true
+    secrets: inherit
+
+  check:
+    needs: [passing, failing]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check results
+        env:
+          PASSING: ${{ needs.passing.outputs.result }}
+          FAILING: ${{ needs.failing.outputs.result }}
+          PASSING_JOB: ${{ needs.passing.result }}
+          FAILING_JOB: ${{ needs.failing.result }}
+        run: |
+          echo "passing: $PASSING ($PASSING_JOB), failing: $FAILING ($FAILING_JOB)"
+          [[ "$PASSING" == "passed" && "$PASSING_JOB" == "success" ]] || { echo "::error::the passing suite did not pass"; exit 1; }
+          [[ "$FAILING" == "failed" && "$FAILING_JOB" == "success" ]] || { echo "::error::the failing suite was not reported as failed"; exit 1; }
