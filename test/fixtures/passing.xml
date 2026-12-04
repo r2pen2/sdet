@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testcase name="diag" time="0.000564" classname="test" file="/home/runner/work/app/app/tests/integration/d.test.mjs"/>
+	<!-- stripe: cs_test_123 https://x.y/z -->
+	<testsuite name="suite" time="0.000822" disabled="0" errors="0" tests="1" failures="0" skipped="0" timestamp="2026-12-04T06:15:27.878Z" hostname="runner">
+		<testcase name="t" time="0.000308" classname="test" file="/home/runner/work/app/app/tests/integration/e.test.mjs"/>
+		<!-- inside note -->
+	</testsuite>
+	<!-- tests 2 -->
+	<!-- suites 1 -->
+	<!-- pass 2 -->
+	<!-- fail 0 -->
+	<!-- cancelled 0 -->
+	<!-- skipped 0 -->
+	<!-- todo 0 -->
+	<!-- duration_ms 54.6136 -->
+</testsuites>

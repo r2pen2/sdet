@@ -1,0 +1,15 @@
+{
+  "name": "sdet",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Orchestration for integration tests on the glados stack: a reusable workflow and its report script",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\"",
+    "selftest:pass": "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=$SDET_RESULTS \"selftest/passing/*.test.mjs\"",
+    "selftest:fail": "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=$SDET_RESULTS \"selftest/failing/*.test.mjs\""
+  }
+}
