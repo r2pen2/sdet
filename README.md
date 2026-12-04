@@ -58,7 +58,7 @@ the caller's token, so without `pull-requests: write` GitHub refuses to start th
 
 ### What the workflow does
 
-1. Checks out the caller's repo at the commit under test (`pull_request.head.sha`, else `github.sha`), and sdet
+1. Checks out the caller's repo at the commit under test (`github.sha`: on a PR that is the merge commit, the same one QA deployed), and sdet
    itself, at the commit the caller pinned, into `.sdet/`.
 2. Sets up Node and runs `npm ci` (or `npm install` without a lockfile). If `package.json` depends on `playwright`
    or `@playwright/test`, it installs the Playwright browsers (with system deps on GitHub-hosted runners).

@@ -79,7 +79,7 @@ jobs:
       - name: Check out the code under test
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
 
       # The report script comes from sdet itself, at the commit the caller pinned (e.g. @v1).
       - name: Check out sdet
@@ -140,7 +140,7 @@ jobs:
         if: always()
         env:
           COMMAND_OUTCOME: ${{ steps.run.outcome }}
-          SDET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SDET_SHA: ${{ github.sha }}
           GITHUB_TOKEN: ${{ github.token }}
           PLANE_API_KEY: ${{ secrets.PLANE_API_KEY }}
           PLANE_URL: ${{ vars.PLANE_URL }}
