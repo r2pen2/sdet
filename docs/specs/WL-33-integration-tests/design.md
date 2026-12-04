@@ -6,6 +6,11 @@ See [requirements.md](requirements.md).
 and where tests run, against what, and how results are reported. It holds no test helpers and no knowledge of any
 app.
 
+> **Revised 4 Dec 2026 (Joe): service-level only.** Integration tests check service-to-service interactions, never
+> a simulated user. The browser helper, the Stripe test connected account, test payments and reading secrets off
+> the host, described below for WL-Universe, are **dropped**. The suite talks to the preview's services over HTTP
+> only. See requirements R5. The sdet side (contract, workflow, reporting) is unchanged.
+
 ## Where things live
 
 ```

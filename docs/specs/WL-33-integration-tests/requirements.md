@@ -52,17 +52,18 @@ merge, and on a schedule. Any repo on the glados stack can use them, not just WL
   the result where Grafana can show it.
 - **R4.4** A failure SHALL say which step failed and why, in plain words, plus the raw error.
 
-### R5. First suite: wl-events checkout (WL-36)
+### R5. First suite: wl-events (WL-36), service level only
 
-The 10-step test from PR #135, automated:
+Revised 4 Dec 2026 (Joe): integration tests cover service-to-service interactions only, never a simulated user
+flow. No browser, no Stripe test connected account, no test payments, no host secrets. This replaces the earlier
+10-step user flow.
 
-- **R5.1** Set up an open event with a future start, capacity 2 and a ticket price of $20.
-- **R5.2** Availability reports 2 spots left.
-- **R5.3** Buy 1 spot through the real site and Stripe Checkout with test card 4242. The buyer lands on "You're in".
-- **R5.4** The registration is `paid` with quantity 1 and amount 2000 cents. The counter is `{held: 0, paid: 1}`. The
-  payment sits on the connected account with no application fee.
-- **R5.5** The confirmation email was sent once (`confirmationSentAt` is set).
-- **R5.6** Buying the last spot works; the next attempt returns 409 "sold out".
-- **R5.7** An abandoned checkout releases its hold when the session expires.
-- **R5.8** Replaying a processed webhook changes nothing (`duplicate: true`).
-- **R5.9** PR #135 SHALL NOT merge until this suite passes on its QA preview.
+- **R5.1** wl-events `/health` responds on the PR's preview and reports its configuration, without secrets.
+- **R5.2** A test event written through the preview's wl-cms is read correctly by wl-events (availability: on sale,
+  capacity 2, 2 left). It's cleaned up afterwards.
+- **R5.3** `/v1/checkout` rejects bad input with its documented errors.
+- **R5.4** When Stripe refuses a checkout (or no key is configured), wl-events returns its documented error and the
+  hold is released (availability is unchanged).
+- **R5.5** `/v1/webhooks/stripe` rejects a bad signature.
+- **R5.6** wl-cms `/site-models` refuses wl-events' private collections (403).
+- **R5.7** PR #135 SHALL NOT merge until this suite passes on its QA preview.
