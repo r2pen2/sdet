@@ -129,6 +129,8 @@ jobs:
       - name: Run tests
         id: run
         timeout-minutes: 10
+        # The Result step decides the job's outcome from steps.run.outcome and the report.
+        continue-on-error: true
         env:
           COMMAND: ${{ inputs.command }}
         run: bash -eo pipefail -c "$COMMAND"
